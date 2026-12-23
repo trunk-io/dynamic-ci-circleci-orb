@@ -1,0 +1,231 @@
+version: 2.1
+
+# Continued by config.yml with the packed orb inline as `dynamic-ci`. A probe that should halt fails if
+# any of its steps run; one that should run leaves a marker that `verify` checks.
+
+executors:
+  node:
+    docker:
+      - image: cimg/node:22.12
+    resource_class: small
+  alpine:
+    docker:
+      - image: alpine:3.21
+    resource_class: small
+
+jobs:
+  stub-plan:
+    executor: node
+    parameters:
+      workflow:
+        type: string
+      scenario:
+        type: string
+      skip:
+        type: string
+        default: ""
+      run:
+        type: string
+        default: ""
+    environment:
+      TRUNK_API_TOKEN: stub-token
+    steps:
+      - checkout
+      - run:
+          name: Start the stub plan server
+          background: true
+          command: >-
+            node test/stub-plan-server.mjs --port 8080 --token stub-token
+            --log /tmp/stub-requests.jsonl
+            --skip "<< parameters.skip >>" --run "<< parameters.run >>"
+      - run:
+          name: Wait for the stub plan server
+          command: |
+            for _ in $(seq 50); do
+              curl -fsS http://127.0.0.1:8080/healthz && exit 0
+              sleep 0.2
+            done
+            exit 1
+      - dynamic-ci/plan:
+          workflow: << parameters.workflow >>
+          trigger-type: << pipeline.trigger.type >>
+          api-url: http://127.0.0.1:8080/<< parameters.scenario >>
+      - run:
+          name: Check the plan request and the plan file
+          command: >-
+            node test/check-plan.mjs --scenario << parameters.scenario >>
+            --workflow << parameters.workflow >>
+            --log /tmp/stub-requests.jsonl
+            --plan /tmp/trunk-dynamic-ci-workspace/trunk-dynamic-ci/plan.txt
+            --skip "<< parameters.skip >>" --run "<< parameters.run >>"
+
+  probe:
+    parameters:
+      expect:
+        type: enum
+        enum: [halt, run]
+      image:
+        type: executor
+        default: node
+      nodes:
+        type: integer
+        default: 1
+    executor: << parameters.image >>
+    parallelism: << parameters.nodes >>
+    steps:
+      - run:
+          name: Fail if this job should have halted
+          shell: /bin/sh
+          command: |
+            if [ "<< parameters.expect >>" = halt ]; then
+              echo "decide should have halted ${CIRCLE_JOB}"
+              exit 1
+            fi
+            mkdir -p /tmp/probe/ran
+            echo "${CIRCLE_WORKFLOW_ID}" >"/tmp/probe/ran/${CIRCLE_JOB}.${CIRCLE_NODE_INDEX:-0}"
+      - run:
+          name: Fail if a when-always step runs after a halt
+          when: always
+          shell: /bin/sh
+          command: |
+            if [ "<< parameters.expect >>" = halt ]; then
+              echo "a step ran after the halt"
+              exit 1
+            fi
+      - persist_to_workspace:
+          root: /tmp/probe
+          paths:
+            - ran
+
+  verify:
+    executor: node
+    parameters:
+      ran:
+        type: string
+    steps:
+      - attach_workspace:
+          at: /tmp/ws
+      - run:
+          name: Check every job that should have run did
+          command: |
+            find /tmp/ws -type f | sort
+            for job in << parameters.ran >>; do
+              ls /tmp/ws/ran/"${job}".* >/dev/null 2>&1 || { echo "${job} did not run"; exit 1; }
+            done
+
+workflows:
+  integration-skip:
+    jobs:
+      - stub-plan:
+          name: plan
+          workflow: integration-skip
+          scenario: plan
+          skip: halt-docker,halt-parallel,halt-alpine,leg-halt
+          run: run-docker,leg-run
+      - probe:
+          name: halt-docker
+          expect: halt
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - probe:
+          name: halt-parallel
+          expect: halt
+          nodes: 2
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - probe:
+          name: halt-alpine
+          expect: halt
+          image: alpine
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - probe:
+          name: run-docker
+          expect: run
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - probe:
+          name: run-alpine
+          expect: run
+          image: alpine
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - probe:
+          name: leg-<< matrix.expect >>
+          matrix:
+            parameters:
+              expect: [halt, run]
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - probe:
+          name: after-halt
+          expect: run
+          requires: [halt-docker]
+          pre-steps: [dynamic-ci/decide]
+      - verify:
+          ran: run-docker run-alpine leg-run after-halt
+          requires: [halt-docker, halt-parallel, halt-alpine, run-docker, run-alpine, leg-halt, leg-run, after-halt]
+
+  integration-server-error:
+    jobs:
+      - stub-plan:
+          name: plan
+          workflow: integration-server-error
+          scenario: error
+          skip: would-skip,would-skip-alpine
+      - probe:
+          name: would-skip
+          expect: run
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - probe:
+          name: would-skip-alpine
+          expect: run
+          image: alpine
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - verify:
+          ran: would-skip would-skip-alpine
+          requires: [would-skip, would-skip-alpine]
+
+  integration-other-workflow-plan:
+    jobs:
+      - stub-plan:
+          name: plan
+          workflow: integration-other-workflow-plan
+          scenario: foreign
+          skip: planned-elsewhere
+      - probe:
+          name: planned-elsewhere
+          expect: run
+          requires: [plan]
+          pre-steps: [dynamic-ci/decide]
+      - verify:
+          ran: planned-elsewhere
+          requires: [planned-elsewhere]
+
+  integration-orb-plan-job:
+    jobs:
+      - dynamic-ci/plan:
+          workflow: integration-orb-plan-job
+          trigger-type: << pipeline.trigger.type >>
+          api-token-env: CIRCLE_JOB
+          api-url: http://127.0.0.1:9
+      - probe:
+          name: unplanned
+          expect: run
+          requires: [dynamic-ci/plan]
+          pre-steps: [dynamic-ci/decide]
+      - verify:
+          ran: unplanned
+          requires: [unplanned]
+
+  integration-no-workspace:
+    jobs:
+      - probe:
+          name: no-plan-job
+          expect: run
+          pre-steps: [dynamic-ci/decide]
+      - verify:
+          ran: no-plan-job
+          requires: [no-plan-job]

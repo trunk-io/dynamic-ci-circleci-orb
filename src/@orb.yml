@@ -1,0 +1,10 @@
+version: 2.1
+
+description: >
+  Trunk Dynamic CI for CircleCI. One plan job per workflow asks Trunk which jobs
+  to skip; a `decide` pre-step on each job halts it before checkout when the plan
+  says skip. Any failure runs every job.
+
+display:
+  home_url: https://trunk.io/dynamic-ci
+  source_url: https://github.com/trunk-io/dynamic-ci-circleci-orb

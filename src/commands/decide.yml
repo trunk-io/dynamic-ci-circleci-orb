@@ -1,0 +1,16 @@
+description: >
+  Add to a job's `pre-steps`. Reads the workflow's plan from the workspace and
+  halts the job before checkout when the plan says skip; otherwise the job runs.
+  The job must `requires` the plan job, or the job that runs the `plan` command.
+  Needs only sh and awk, and makes no network call.
+
+steps:
+  - attach_workspace:
+      at: /tmp/trunk-dynamic-ci-workspace
+  - run:
+      # Trunk recognizes a halt by this step name: renaming it makes every halt read as a pass.
+      name: Trunk Dynamic CI
+      shell: /bin/sh
+      environment:
+        TRUNK_DCI_WORKSPACE: /tmp/trunk-dynamic-ci-workspace
+      command: << include(scripts/decide.sh) >>
