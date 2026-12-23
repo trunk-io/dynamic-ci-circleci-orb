@@ -1,0 +1,78 @@
+version: 2.1
+
+# A setup config: it checks and packs src/, then continues with integration.yml using the packed orb.
+setup: true
+
+orbs:
+  continuation: circleci/continuation@2.0.1
+  shellcheck: circleci/shellcheck@3.2.0
+
+jobs:
+  unit-tests:
+    docker:
+      - image: cimg/node:22.12
+    steps:
+      - checkout
+      - run:
+          name: Install busybox, for the busybox sh and awk tests
+          command: sudo apt-get update -qq && sudo apt-get install -y -qq busybox
+      - run:
+          name: Install dependencies
+          command: |
+            sudo corepack enable pnpm
+            pnpm install --frozen-lockfile
+      - run:
+          name: Typecheck and test
+          command: |
+            pnpm typecheck
+            pnpm test
+      - store_test_results:
+          path: junit.xml
+
+  pack-and-continue:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Install the CircleCI CLI
+          command: sh .circleci/scripts/install-circleci-cli.sh "${HOME}/bin"
+      - run:
+          name: Pack the orb
+          command: |
+            mkdir -p /tmp/orb
+            "${HOME}/bin/circleci" --skip-update-check orb pack src >/tmp/orb/orb.yml
+      - run:
+          name: Check a committed orb.yml matches src/
+          command: |
+            if [ -f orb.yml ]; then
+              diff -u orb.yml /tmp/orb/orb.yml
+            fi
+      - run:
+          name: Build and validate the integration config
+          command: |
+            sh .circleci/scripts/inject-orb.sh /tmp/orb/orb.yml .circleci/integration.yml /tmp/orb/continue.yml
+            "${HOME}/bin/circleci" --skip-update-check config validate /tmp/orb/continue.yml
+      - store_artifacts:
+          path: /tmp/orb
+      - continuation/continue:
+          configuration_path: /tmp/orb/continue.yml
+
+workflows:
+  setup:
+    jobs:
+      - shellcheck/check:
+          dir: .
+          filters:
+            tags:
+              only: /^v.*/
+      - unit-tests:
+          filters:
+            tags:
+              only: /^v.*/
+      - pack-and-continue:
+          requires: [shellcheck/check, unit-tests]
+          filters:
+            tags:
+              only: /^v.*/

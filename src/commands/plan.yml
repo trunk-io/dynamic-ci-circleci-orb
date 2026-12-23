@@ -1,0 +1,64 @@
+description: >
+  Diff the checkout against `base-revision`, ask Trunk for this workflow's plan
+  once, and persist it to the workspace for each job's `decide` step. Always
+  succeeds: on any error it persists an empty plan, so every job runs. Needs
+  git, jq, and curl or wget, after `checkout`.
+
+parameters:
+  workflow:
+    type: string
+    description: >
+      This workflow's name, as `workflows:` declares it. No environment variable
+      carries it.
+  trigger-type:
+    type: string
+    default: ""
+    description: >
+      Set to the pipeline value `pipeline.trigger.type`. Pipeline values cannot be orb
+      parameter defaults.
+  base-revision:
+    type: string
+    default: main
+    description: The branch to diff against, from its merge base with `CIRCLE_SHA1`.
+  job-keys:
+    type: string
+    default: ""
+    description: Comma-separated job names to decide. Empty decides every job of the workflow.
+  ignore-signals:
+    type: string
+    default: ""
+    description: Comma-separated signals to leave out of the tally, such as `estimated-cost`.
+  impacts:
+    type: string
+    default: ""
+    description: >
+      A JSON array of impact measures, such as
+      `[{"source":"tainted-packages","count":12}]`. Empty sends none.
+  api-token-env:
+    type: env_var_name
+    default: TRUNK_API_TOKEN
+    description: The variable holding a Trunk API key with the Generate Dynamic CI plans permission.
+  api-url:
+    type: string
+    default: https://api.trunk.io
+    description: Trunk's public API.
+
+steps:
+  - run:
+      name: Trunk Dynamic CI plan
+      shell: /bin/sh
+      environment:
+        PARAM_WORKFLOW: << parameters.workflow >>
+        PARAM_TRIGGER_TYPE: << parameters.trigger-type >>
+        PARAM_BASE_REVISION: << parameters.base-revision >>
+        PARAM_JOB_KEYS: << parameters.job-keys >>
+        PARAM_IGNORE_SIGNALS: << parameters.ignore-signals >>
+        PARAM_IMPACTS: << parameters.impacts >>
+        PARAM_API_TOKEN_ENV: << parameters.api-token-env >>
+        PARAM_API_URL: << parameters.api-url >>
+        TRUNK_DCI_WORKSPACE: /tmp/trunk-dynamic-ci-workspace
+      command: << include(scripts/plan.sh) >>
+  - persist_to_workspace:
+      root: /tmp/trunk-dynamic-ci-workspace
+      paths:
+        - trunk-dynamic-ci/plan.txt
