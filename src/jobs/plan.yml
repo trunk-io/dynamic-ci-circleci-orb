@@ -1,0 +1,57 @@
+description: >
+  Check out the repository and run the `plan` command. Add one per workflow, and
+  make each job with the `decide` pre-step require it.
+
+docker:
+  - image: cimg/base:current
+
+resource_class: << parameters.resource-class >>
+
+parameters:
+  workflow:
+    type: string
+    description: This workflow's name, as `workflows:` declares it.
+  trigger-type:
+    type: string
+    default: ""
+    description: Set to the pipeline value `pipeline.trigger.type`.
+  base-revision:
+    type: string
+    default: main
+    description: The branch to diff against, from its merge base with `CIRCLE_SHA1`.
+  job-keys:
+    type: string
+    default: ""
+    description: Comma-separated job names to decide. Empty decides every job of the workflow.
+  ignore-signals:
+    type: string
+    default: ""
+    description: Comma-separated signals to leave out of the tally.
+  impacts:
+    type: string
+    default: ""
+    description: A JSON array of impact measures. Empty sends none.
+  api-token-env:
+    type: env_var_name
+    default: TRUNK_API_TOKEN
+    description: The variable holding a Trunk API key with the Generate Dynamic CI plans permission.
+  api-url:
+    type: string
+    default: https://api.trunk.io
+    description: Trunk's public API.
+  resource-class:
+    type: string
+    default: small
+    description: The plan job's resource class.
+
+steps:
+  - checkout
+  - plan:
+      workflow: << parameters.workflow >>
+      trigger-type: << parameters.trigger-type >>
+      base-revision: << parameters.base-revision >>
+      job-keys: << parameters.job-keys >>
+      ignore-signals: << parameters.ignore-signals >>
+      impacts: << parameters.impacts >>
+      api-token-env: << parameters.api-token-env >>
+      api-url: << parameters.api-url >>

@@ -1,0 +1,41 @@
+name: Release
+# Customers load the orb from the tag's orb.yml, so a release checks that it is src/ packed, then attaches it.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  attach-orb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Install the CircleCI CLI
+        run: sh .circleci/scripts/install-circleci-cli.sh "${RUNNER_TEMP}/bin"
+
+      - name: Pack the orb
+        run: |
+          "${RUNNER_TEMP}/bin/circleci" --skip-update-check orb pack src >"${RUNNER_TEMP}/orb.yml"
+
+      - name: Check the tag, the version and the committed orb.yml agree
+        run: |
+          version=$(sed -n 's/^ORB_VERSION=//p' src/scripts/plan.sh)
+          if [ "${TAG}" != "v${version}" ]; then
+            echo "::error::the tag ${TAG} does not match ORB_VERSION ${version}"
+            exit 1
+          fi
+          diff -u orb.yml "${RUNNER_TEMP}/orb.yml"
+
+      - name: Attach orb.yml to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${TAG}" "${RUNNER_TEMP}/orb.yml" --clobber

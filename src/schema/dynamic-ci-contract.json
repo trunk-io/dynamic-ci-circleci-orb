@@ -1,0 +1,935 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Trunk API",
+    "version": "2.0.0",
+    "description": "Payload contract for Trunk's Dynamic CI plan endpoints, projected from the Trunk API v2 OpenAPI document. Generated — do not edit by hand."
+  },
+  "servers": [
+    {
+      "url": "https://api.trunk.io",
+      "description": "Production"
+    }
+  ],
+  "security": [
+    {
+      "apiKey": []
+    },
+    {
+      "trunkToken": []
+    }
+  ],
+  "paths": {
+    "/v2/dynamic-ci/generate-plan": {
+      "post": {
+        "operationId": "dynamicCi.generatePlan",
+        "summary": "Generate a CI skip plan",
+        "description": "Requires the **Generate Dynamic CI plans** permission.\n\nReturns a per-job verdict for one workflow run: which jobs the change makes it safe to skip, and the evidence behind each decision. Normally called once per run by the [`trunk-io/dynamic-ci`](https://github.com/trunk-io/dynamic-ci) action, which maps the verdicts onto job outputs.\n\n**Fail open.** A job absent from `jobs` must be run — that is the contract, not an error. Treat any non-200 the same way.\n\nSend the changed files as `changedFiles` when you can compute them. Without it, Trunk fetches the diff between `baseSha` and `commitSha` through your GitHub App installation, which needs both commits on GitHub.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CiPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CiPlan"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/dynamic-ci/generate-buildkite-plan": {
+      "post": {
+        "operationId": "dynamicCi.generateBuildkitePlan",
+        "summary": "Generate a CI skip plan for a Buildkite pipeline",
+        "description": "Requires the **Generate Dynamic CI plans** permission.\n\nAs [`dynamicCi.generatePlan`](#tag/dynamicCi/operation/dynamicCi.generatePlan), for a Buildkite pipeline. Identical request and response but for the workflow identity: Buildkite has no workflow file, so the pipeline is named by the organization and pipeline slugs its agent exports, and `jobKeys` are step `key:` values.\n\n**Fail open.** A job absent from `jobs` must be run — that is the contract, not an error. Treat any non-200 the same way.\n\nSend the changed files as `changedFiles` when you can compute them. Without it, Trunk fetches the diff between `baseSha` and `commitSha` through your GitHub App installation, which needs both commits on GitHub.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildkitePlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CiPlan"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/dynamic-ci/generate-circleci-plan": {
+      "post": {
+        "operationId": "dynamicCi.generateCircleciPlan",
+        "summary": "Generate a CI skip plan for a CircleCI workflow",
+        "description": "Requires the **Generate Dynamic CI plans** permission.\n\nAs [`dynamicCi.generatePlan`](#tag/dynamicCi/operation/dynamicCi.generatePlan), for a CircleCI workflow. Normally called once per workflow by the [`trunk-io/dynamic-ci-circleci-orb`](https://github.com/trunk-io/dynamic-ci-circleci-orb) orb, whose plan job writes `circleciPlan` to the workflow's workspace for each job's `decide` step to read.\n\n**Fail open.** A job absent from the plan must be run — that is the contract, not an error. Treat any non-200 the same way.\n\nSend the changed files as `changedFiles` when you can compute them. Trunk never fetches a CircleCI diff itself.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CircleciPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CircleciPlan"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An API key, sent as `Authorization: Bearer <key>`. An organization admin creates one at [API Keys](https://app.trunk.io/settings/developer/api-tokens) and chooses the permissions it holds. A new key starts with no permissions: it can read merge queues but change nothing in them, and it cannot get a Dynamic CI plan. Each endpoint that needs a permission names it in its description; the Dynamic CI plan endpoints need **Generate Dynamic CI plans**."
+      },
+      "trunkToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-trunk-token",
+        "description": "A short-lived token that Trunk's own tools send in the `x-trunk-token` header: the `trunk` CLI after `trunk auth login`, and the `trunk-io/login` action in a GitHub Actions run. Your own integrations should use an API key instead. Never send `Authorization` and `x-trunk-token` on the same request.\n\n**A token from a GitHub Actions run can only upload and read impacted targets** (`PUT /v2/impacted-targets` and `GET /v2/pull-requests/{id}/impacted-targets`), for the repository the run belongs to. On a pull request from a fork it can also call the Flaky Tests CLI endpoints. Every other endpoint refuses it."
+      }
+    },
+    "schemas": {
+      "BuildkitePlanRequest": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "$ref": "#/components/schemas/PlanRepo"
+          },
+          "commitSha": {
+            "type": "string",
+            "description": "The commit being built — `BUILDKITE_COMMIT`.",
+            "example": "9f2c1b7c2b4c9d1e0a3f5b6c7d8e9f0a1b2c3d4e"
+          },
+          "baseSha": {
+            "type": ["string", "null"],
+            "description": "The commit to diff against. Null for a non-pull-request event, leaving diff-derived signals without evidence.",
+            "example": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+          },
+          "branch": {
+            "type": "string",
+            "example": "feature/widget-cache"
+          },
+          "prNumber": {
+            "type": ["integer", "null"],
+            "description": "Null for a non-pull-request event.",
+            "example": 4213
+          },
+          "runId": {
+            "type": "string",
+            "description": "`BUILDKITE_BUILD_NUMBER`, recorded so the plan can later be scored against the build's outcome. Not `BUILDKITE_BUILD_ID`: a build Trunk started before queue is matched by its number.",
+            "example": "4821"
+          },
+          "runAttempt": {
+            "type": "integer",
+            "description": "Which attempt this is, counting from 1. An agent's `BUILDKITE_RETRY_COUNT` counts from 0, so send it plus one.",
+            "example": 1
+          },
+          "triggeringActor": {
+            "type": "string",
+            "description": "`BUILDKITE_BUILD_CREATOR`, the Buildkite user's display name, recorded with the plan. A display name is not a login and is not expected to match the learning-mode allow list, so for a build with a `prNumber` the list is matched against the pull request's author; a build with no `prNumber` cannot match the list.",
+            "example": "octocat"
+          },
+          "eventName": {
+            "type": "string",
+            "description": "What triggered the build — `BUILDKITE_SOURCE`.",
+            "example": "webhook"
+          },
+          "prLabels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 1000,
+            "deprecated": true,
+            "description": "Ignored. Trunk reads the pull request's labels itself when the run asks for a plan. While the repository is in Learning mode, a pull request carrying a label on the repository's managed allow list (matched case-insensitively) is gated as if Dynamic CI were enabled. Accepted so that older clients still validate.",
+            "example": ["bug", "ready-for-ci"]
+          },
+          "jobKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "default": [],
+            "description": "The step `key:` values to decide — what Trunk ingests from `buildkite.step.key`. **Empty means every keyed step in the pipeline** — the usual call.",
+            "example": ["unit-tests"]
+          },
+          "ignoreSignals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalType"
+            },
+            "maxItems": 64,
+            "description": "Signals to drop from the tally. An unrecognized identifier is rejected, so a typo surfaces.",
+            "example": ["estimated-cost"]
+          },
+          "changedFiles": {
+            "$ref": "#/components/schemas/ChangedFiles"
+          },
+          "impacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanImpact"
+            },
+            "maxItems": 8,
+            "description": "How much of the codebase the change affects, by each measure your own build or dependency tool computes, one entry per source. Jobs with the impact reach signal turned on always run a change that affects everything, lean toward running a broad change and lean slightly toward skipping a narrow one. Omit it when your tool computed nothing; sending nothing leaves every verdict as it is."
+          },
+          "buildkiteOrganizationSlug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "`BUILDKITE_ORGANIZATION_SLUG` on an agent.",
+            "example": "acme"
+          },
+          "buildkitePipelineSlug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "`BUILDKITE_PIPELINE_SLUG` on an agent.",
+            "example": "widgets-pr"
+          },
+          "matrixBlocks": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Each keyed matrix step's `matrix:` block, by step key, as `buildkite-agent pipeline upload --dry-run` renders it with environment variables resolved. Matrix steps are pruned per variation only when their block is sent; a step left out is decided as a whole. Send at most 64 KiB of blocks; Trunk ignores a larger map.",
+            "example": {
+              "build-image": ["amd64", "arm64"]
+            }
+          },
+          "rbqDispatchId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Set by Trunk's Run Before Queue on a build it created (`TRUNK_RBQ_DISPATCH_ID`). Send it unchanged when the variable is present.",
+            "example": "3f9d2c1e-7a4b-4e8f-9c2d-5b6a7e8f9a0b"
+          }
+        },
+        "required": [
+          "repo",
+          "commitSha",
+          "baseSha",
+          "branch",
+          "prNumber",
+          "runId",
+          "runAttempt",
+          "buildkiteOrganizationSlug",
+          "buildkitePipelineSlug"
+        ]
+      },
+      "ChangedFile": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "example": "src/cache.ts"
+          },
+          "previousPath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "The old path, for a `renamed` or `copied` file.",
+            "example": "src/lru.ts"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ChangedFileStatus"
+          },
+          "additions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Lines added. 0 for a binary file.",
+            "example": 12
+          },
+          "deletions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Lines removed. 0 for a binary file.",
+            "example": 3
+          }
+        },
+        "required": ["path", "status", "additions", "deletions"]
+      },
+      "ChangedFileStatus": {
+        "type": "string",
+        "enum": [
+          "added",
+          "modified",
+          "removed",
+          "renamed",
+          "copied",
+          "changed",
+          "unchanged"
+        ],
+        "description": "How the file changed. The values GitHub reports, so its `status` can be passed through. `changed` (a type change, such as a file becoming a symlink) is read as `modified`.",
+        "example": "modified"
+      },
+      "ChangedFiles": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "The commit or ref the diff was taken from.",
+            "example": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+          },
+          "totalFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many files changed, before the 200-file cap.",
+            "example": 1
+          },
+          "totalAdditions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Lines added across every changed file, before the cap.",
+            "example": 12
+          },
+          "totalDeletions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Lines removed across every changed file, before the cap.",
+            "example": 3
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangedFile"
+            },
+            "maxItems": 200,
+            "description": "The first 200 changed files. Must hold exactly `min(totalFiles, 200)` entries."
+          }
+        },
+        "required": [
+          "base",
+          "totalFiles",
+          "totalAdditions",
+          "totalDeletions",
+          "files"
+        ],
+        "description": "The files changed between `base` and `commitSha`, diffed from their merge base (`base...commitSha`). No file contents. **Omit it if you cannot compute the diff; never send an empty list in its place.** An empty list says nothing changed, which is the strongest evidence to skip. When it is absent, Trunk fetches the diff through your GitHub App installation."
+      },
+      "CiPlan": {
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobVerdict"
+            },
+            "maxItems": 1000,
+            "description": "One verdict per job. **A job absent from this list must be run** — the documented fail-safe, and how an unrecognized job, a CI job experiment branch, and a not-yet-enabled organization are all reported."
+          },
+          "notice": {
+            "$ref": "#/components/schemas/PlanNotice"
+          }
+        },
+        "required": ["jobs"]
+      },
+      "CiPlanRequest": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "$ref": "#/components/schemas/PlanRepo"
+          },
+          "commitSha": {
+            "type": "string",
+            "description": "The commit being built (`github.sha`).",
+            "example": "9f2c1b7c2b4c9d1e0a3f5b6c7d8e9f0a1b2c3d4e"
+          },
+          "baseSha": {
+            "type": ["string", "null"],
+            "description": "The commit to diff against. Null for a non-pull-request event, leaving diff-derived signals without evidence.",
+            "example": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+          },
+          "branch": {
+            "type": "string",
+            "example": "feature/widget-cache"
+          },
+          "prNumber": {
+            "type": ["integer", "null"],
+            "description": "Null for a non-pull-request event.",
+            "example": 4213
+          },
+          "runId": {
+            "type": "string",
+            "description": "`github.run_id`, recorded so the plan can later be scored against the run's outcome.",
+            "example": "18342998211"
+          },
+          "runAttempt": {
+            "type": "integer",
+            "description": "`github.run_attempt`, which disambiguates re-runs.",
+            "example": 1
+          },
+          "triggeringActor": {
+            "type": "string",
+            "description": "`github.triggering_actor`.",
+            "example": "octocat"
+          },
+          "eventName": {
+            "type": "string",
+            "description": "`github.event_name`.",
+            "example": "pull_request"
+          },
+          "prLabels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 1000,
+            "deprecated": true,
+            "description": "Ignored. Trunk reads the pull request's labels itself when the run asks for a plan. While the repository is in Learning mode, a pull request carrying a label on the repository's managed allow list (matched case-insensitively) is gated as if Dynamic CI were enabled. Accepted so that older clients still validate.",
+            "example": ["bug", "ready-for-ci"]
+          },
+          "jobKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "default": [],
+            "description": "The `jobs:` keys to decide. **Empty means every keyed job in the workflow** — the usual call.",
+            "example": ["unit-tests"]
+          },
+          "ignoreSignals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalType"
+            },
+            "maxItems": 64,
+            "description": "Signals to drop from the tally. An unrecognized identifier is rejected, so a typo surfaces.",
+            "example": ["estimated-cost"]
+          },
+          "changedFiles": {
+            "$ref": "#/components/schemas/ChangedFiles"
+          },
+          "impacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanImpact"
+            },
+            "maxItems": 8,
+            "description": "How much of the codebase the change affects, by each measure your own build or dependency tool computes, one entry per source. Jobs with the impact reach signal turned on always run a change that affects everything, lean toward running a broad change and lean slightly toward skipping a narrow one. Omit it when your tool computed nothing; sending nothing leaves every verdict as it is."
+          },
+          "workflowPath": {
+            "type": "string",
+            "description": "From `github.workflow_ref`; identifies the workflow whose jobs are in scope.",
+            "example": ".github/workflows/ci.yaml"
+          },
+          "workflowFileSha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+            "description": "The git blob sha of the workflow file at `commitSha` (`git rev-parse <commitSha>:<workflowPath>`). Matrix jobs are pruned only against the parsed version of exactly this file; without it, a matrix job is decided as a whole.",
+            "example": "51d537a714c0f1c8a4e92b13d5f0e6a7c2b9d8e1"
+          },
+          "filterJobKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "`GITHUB_JOB`: the key of the job this request is sent from, in the workflow file that defines it.",
+            "example": "dynamic-ci"
+          },
+          "jobWorkflowRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "`job.workflow_ref`: the workflow file that defines the job this request is sent from. Inside a reusable workflow it names the called file, where `workflowPath` names the calling one. Omit it when GitHub leaves it empty.",
+            "example": "octo-org/octo-repo/.github/workflows/reusable-tests.yaml@refs/heads/main"
+          },
+          "jobWorkflowSha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+            "description": "`job.workflow_sha`: the commit that workflow file was read from. Omit it when GitHub leaves it empty.",
+            "example": "9fd89fd49ccc84094552b62860aa14089c88c4a4"
+          },
+          "checkRunId": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "`job.check_run_id`: the check run of the job this request is sent from. Inside a reusable workflow it tells apart the jobs that call one file. Omit it when GitHub leaves it empty.",
+            "example": 135132011429
+          },
+          "checkRunName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The name GitHub gave the check run `checkRunId` names (`<calling job> / <job>` inside a reusable workflow). Inside a reusable workflow called from several jobs it tells them apart. Omit it when the check run could not be read.",
+            "example": "Lint Suite / dynamic-ci"
+          },
+          "matrixRows": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "For matrix jobs whose rows a planner job builds at run time (`fromJSON`): each job's rows array, by job key, as the exact JSON text the planner emitted. Send the text unchanged; Trunk returns the rows it keeps in the same text. A job is pruned per variation only when its rows are sent and they are its whole matrix. Send at most 64 jobs, 64 KiB and 256 rows per job, and 256 KiB in all; a job over its limits is decided as a whole.",
+            "example": {
+              "tests": "[{\"suite\":\"api\",\"shard\":1},{\"suite\":\"web\",\"shard\":1}]"
+            }
+          },
+          "matrixRowsOmitted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "description": "Job keys whose rows you left out of `matrixRows` for size. Informational: those jobs are decided as a whole.",
+            "example": ["bin-packed"]
+          }
+        },
+        "required": [
+          "repo",
+          "commitSha",
+          "baseSha",
+          "branch",
+          "prNumber",
+          "runId",
+          "runAttempt",
+          "workflowPath"
+        ]
+      },
+      "CircleciPlan": {
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobVerdict"
+            },
+            "maxItems": 1000,
+            "description": "One verdict per job. **A job absent from this list must be run.** A matrix job's instances are each listed in `circleciPlan`."
+          },
+          "notice": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlanNotice"
+              },
+              {
+                "description": "Why this plan has the shape it does; as on [`dynamicCi.generatePlan`](#tag/dynamicCi/operation/dynamicCi.generatePlan)."
+              }
+            ]
+          },
+          "circleciPlan": {
+            "type": "string",
+            "description": "The plan as the orb writes it to the workflow's workspace, unchanged: tab-separated lines, a header naming the workflow, then one `job`, `run` or `skip`, job name, reason line per job name CircleCI expands. A job not listed runs.",
+            "example": "trunk-dynamic-ci-plan\t1\nworkflow-id\t1853b6e8-2b6a-4d5f-a113-361a7e7e946b\njob\tskip\tunit-20-linux\tSkipping: no changed file has ever broken this job.\n"
+          }
+        },
+        "required": ["jobs", "circleciPlan"]
+      },
+      "CircleciPlanRequest": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "$ref": "#/components/schemas/PlanRepo"
+          },
+          "commitSha": {
+            "type": "string",
+            "description": "The commit being built — `CIRCLE_SHA1`.",
+            "example": "9f2c1b7c2b4c9d1e0a3f5b6c7d8e9f0a1b2c3d4e"
+          },
+          "baseSha": {
+            "type": ["string", "null"],
+            "description": "The merge base `changedFiles` was diffed from. Null when there is none, such as a push to the base branch.",
+            "example": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+          },
+          "branch": {
+            "type": "string",
+            "example": "feature/widget-cache",
+            "description": "`CIRCLE_BRANCH`."
+          },
+          "prNumber": {
+            "type": ["integer", "null"],
+            "description": "The number at the end of `CIRCLE_PULL_REQUEST`; null when it is unset. CircleCI sends Trunk no other record of the pull request.",
+            "example": 4213
+          },
+          "runId": {
+            "type": "string",
+            "description": "`CIRCLE_WORKFLOW_ID`, recorded so the plan can later be scored against the workflow's outcome. A rerun is a new workflow, so it asks again.",
+            "example": "1853b6e8-2b6a-4d5f-a113-361a7e7e946b"
+          },
+          "runAttempt": {
+            "type": "integer",
+            "description": "Always 1: a CircleCI rerun is a new workflow.",
+            "example": 1
+          },
+          "triggeringActor": {
+            "type": "string",
+            "description": "`CIRCLE_USERNAME`.",
+            "example": "octocat"
+          },
+          "eventName": {
+            "type": "string",
+            "description": "What triggered the pipeline — `<< pipeline.trigger.type >>`, such as `github_app`, `schedule` or `api`.",
+            "example": "webhook"
+          },
+          "prLabels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 1000,
+            "deprecated": true,
+            "description": "Ignored. Trunk reads the pull request's labels itself when the run asks for a plan. While the repository is in Learning mode, a pull request carrying a label on the repository's managed allow list (matched case-insensitively) is gated as if Dynamic CI were enabled. Accepted so that older clients still validate.",
+            "example": ["bug", "ready-for-ci"]
+          },
+          "jobKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "default": [],
+            "description": "The job names to decide, as CircleCI expands them. **Empty means every job of the workflow** — the usual call.",
+            "example": ["unit-tests"]
+          },
+          "ignoreSignals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalType"
+            },
+            "maxItems": 64,
+            "description": "Signals to drop from the tally. An unrecognized identifier is rejected, so a typo surfaces.",
+            "example": ["estimated-cost"]
+          },
+          "changedFiles": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChangedFiles"
+              },
+              {
+                "description": "The files changed between the merge base and `commitSha`. No file contents. **Omit it if you cannot compute the diff; never send an empty list in its place.** An empty list says nothing changed, which is the strongest evidence to skip. Trunk never fetches a CircleCI diff itself, so without it the diff-based signals have no evidence."
+              }
+            ]
+          },
+          "impacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanImpact"
+            },
+            "maxItems": 8,
+            "description": "How much of the codebase the change affects, by each measure your own build or dependency tool computes, one entry per source. Jobs with the impact reach signal turned on always run a change that affects everything, lean toward running a broad change and lean slightly toward skipping a narrow one. Omit it when your tool computed nothing; sending nothing leaves every verdict as it is."
+          },
+          "circleciProjectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "`CIRCLE_PROJECT_ID`.",
+            "example": "6b1c7d2e-0f3a-4b5c-8d9e-1a2b3c4d5e6f"
+          },
+          "circleciWorkflowName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The running workflow's name, as `.circleci/config.yml` declares it. No environment variable carries it, so the orb takes it as a parameter.",
+            "example": "build-and-test"
+          },
+          "circleciPipelineId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "`CIRCLE_PIPELINE_ID`.",
+            "example": "0c9f8e7d-6b5a-4c3d-9e2f-1a0b9c8d7e6f"
+          }
+        },
+        "required": [
+          "repo",
+          "commitSha",
+          "baseSha",
+          "branch",
+          "prNumber",
+          "runId",
+          "runAttempt",
+          "circleciProjectId",
+          "circleciWorkflowName",
+          "circleciPipelineId"
+        ]
+      },
+      "JobVerdict": {
+        "type": "object",
+        "properties": {
+          "jobKey": {
+            "type": "string",
+            "description": "The workflow's declarative `jobs:` key — what `github.job` reports and what an `if:` names.",
+            "example": "unit-tests"
+          },
+          "run": {
+            "type": "boolean",
+            "description": "Whether this job should run.",
+            "example": false
+          },
+          "summary": {
+            "type": "string",
+            "description": "One-line rationale for the verdict, safe to show to a user.",
+            "example": "Skipping: no changed file has ever broken this job."
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignalResult"
+            },
+            "maxItems": 64,
+            "description": "The audit trail behind `summary`, abstentions included."
+          },
+          "variations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariationVerdict"
+            },
+            "maxItems": 256,
+            "description": "One verdict per matrix variation, for a job decided per variation. Informational: act on `run` and `prune`, never on these."
+          },
+          "prune": {
+            "$ref": "#/components/schemas/Prune"
+          }
+        },
+        "required": ["jobKey", "run", "summary", "signals"]
+      },
+      "PlanImpact": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+            "description": "The measure, such as `tainted-packages` or `test-files`: lowercase letters, digits, `.`, `_` and `-`, at most 64 characters. Trunk sets each job's maximum per source, so keep a source's name and measure the same on every request.",
+            "example": "tainted-packages"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000,
+            "description": "How many units your build tool says the change affects: packages, targets, test files or tests. Required unless `all` is true, and ignored when it is. `0` means nothing is affected, not unknown.",
+            "example": 734
+          },
+          "all": {
+            "type": "boolean",
+            "default": false,
+            "description": "The tool says the change affects everything, or could not work out what is affected. Never send a large `count` in its place.",
+            "example": false
+          }
+        },
+        "required": ["source"]
+      },
+      "PlanNotice": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A stable identifier for the condition, safe to branch on. Today: `ORG_NOT_ENABLED`, `REPO_NOT_ENABLED`, `REPO_IN_SHADOW_MODE`, `ENGINE_UNAVAILABLE`, `WORKFLOW_NOT_RECOGNIZED`, `APP_NOT_INSTALLED` (the Trunk CI GitHub App is not installed on the repository, so every job runs until it is), `EXPERIMENT_BRANCH` (a Trunk Runners experiment branch, where every job runs), `PR_GATED` (a gating signal holds the pull request, so every job is skipped but one forced by Save and Rerun), `BILLING_PAUSED` (Enforced mode is paused for the organization until an admin fixes its billing; the plan is served as in shadow mode), `MERGE_QUEUE_REQUIRED` (Enforced mode is paused because Trunk found no merge queue it can use on the repository's default branch; the plan is served as in shadow mode), `BUILDKITE_API_KEY_REQUIRED` (Enforced mode is paused on a Buildkite pipeline because Trunk has no working Buildkite API key for its Buildkite organization, so it cannot see which jobs were skipped; the plan is served as in shadow mode), `LEGACY_CREDENTIAL` (the plan was requested with the organization's legacy API key, which Trunk will stop accepting for Dynamic CI; the plan is otherwise unchanged). `MERGE_QUEUE_BRANCH` is retired and no longer sent — merge-queue runs now carry real per-job verdicts. **An open set** — fall back to `message` for a code you do not recognize.",
+            "example": "ORG_NOT_ENABLED"
+          },
+          "message": {
+            "type": "string",
+            "description": "The condition in prose, safe to show to a user verbatim.",
+            "example": "Every job will run: Dynamic CI is not enabled for this organization. Contact Trunk to turn it on."
+          }
+        },
+        "required": ["code", "message"],
+        "description": "Why this plan has the shape it does. **Absent unless every job runs for a reason `jobs` cannot express**: a not-yet-enabled organization or repository, a CI job experiment branch (`trunk-runners/experiments/`), an engine outage, a workflow Trunk has not enumerated, or a repository the Trunk CI GitHub App is not installed on — all indistinguishable otherwise, and all arriving as an empty `jobs` when you request a whole workflow. `REPO_IN_SHADOW_MODE`, `BILLING_PAUSED`, `MERGE_QUEUE_REQUIRED`, `BUILDKITE_API_KEY_REQUIRED`, `PR_GATED` and `LEGACY_CREDENTIAL` are the exceptions, with a fully populated plan: in shadow mode and under `BILLING_PAUSED`, `MERGE_QUEUE_REQUIRED` or `BUILDKITE_API_KEY_REQUIRED` each `summary` is the recommendation the job would have received, but nothing is allowed to skip; under `PR_GATED` every job is skipped until the pull request is released, unless Save and Rerun forced it; `LEGACY_CREDENTIAL` changes nothing about the plan and is sent only when no other notice is."
+      },
+      "PlanRepo": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "default": "github.com",
+            "description": "Disambiguates GitHub.com from a GitHub Enterprise Server host. `github.com` is the only supported value today.",
+            "example": "github.com"
+          },
+          "owner": {
+            "type": "string",
+            "example": "acme"
+          },
+          "name": {
+            "type": "string",
+            "example": "widgets"
+          }
+        },
+        "required": ["owner", "name"]
+      },
+      "Prune": {
+        "type": "object",
+        "properties": {
+          "exclude": {
+            "type": "string",
+            "description": "Set as the `<job>-exclude` output, unchanged, for a matrix declared with axes and wired as `exclude: ${{ fromJSON(<output> || '[...your own excludes...]') }}`. A JSON array: your own `exclude` entries first, then one entry per pruned leg. Do not parse or re-encode it: GitHub matches `exclude` by JSON type.",
+            "example": "[{\"os\":\"macos-14\",\"node\":20}]"
+          },
+          "matrix": {
+            "type": "string",
+            "description": "Set as the `<job>-matrix` output, unchanged, for a matrix written as `matrix: ${{ fromJSON(<output> || '{\"include\":[...]}') }}`. A JSON object `{\"include\": [...]}` holding the rows that run, each exactly as written in your literal, so leg names do not change.",
+            "example": "{\"include\":[{\"lane\":\"parallel\",\"shard\":1}]}"
+          },
+          "include": {
+            "type": "string",
+            "description": "Set as the `<job>-include` output, unchanged, for a matrix wired as `include: ${{ fromJSON(<output> || '[...]') }}`. The same rows as `matrix`, as a bare JSON array.",
+            "example": "[{\"lane\":\"parallel\",\"shard\":1}]"
+          },
+          "dropSetup": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxItems": 50,
+            "description": "For a Buildkite matrix with no dimension names (`matrix: [a, b]` or `setup: [a, b]`): the positions in the step's setup list to delete, counted from 0 in the list you sent in `matrixBlocks`, ascending. Delete them from the step you upload; never every position.",
+            "example": [1]
+          },
+          "adjustments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PruneAdjustment"
+            },
+            "maxItems": 12,
+            "description": "For a Buildkite matrix with named dimensions: entries to append, unchanged, to the step's `matrix.adjustments`. Each skips one variation. With your own adjustments, the step never has more than Buildkite's limit of 12."
+          }
+        },
+        "description": "Present only when some legs of this matrix job are skipped and others run. Each field is the exact text for one output; a client sets it unchanged. When every leg is skipped, `run` is false and `prune` is absent."
+      },
+      "PruneAdjustment": {
+        "type": "object",
+        "properties": {
+          "with": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The variation's value for each named dimension, as strings. Buildkite matches these against your `setup` values by their string form.",
+            "example": {
+              "os": "macos",
+              "arch": "arm64"
+            }
+          },
+          "skip": {
+            "type": "string",
+            "description": "The reason Buildkite shows for the skipped variation. It starts with `Trunk Dynamic CI:`.",
+            "example": "Trunk Dynamic CI: no changed file has broken this variation."
+          }
+        },
+        "required": ["with", "skip"]
+      },
+      "SignalRecommendation": {
+        "type": "string",
+        "enum": [
+          "MUST_RUN",
+          "VOTE_RUN",
+          "VOTE_NO_RUN",
+          "NEVER_RUN",
+          "INCOMPLETE",
+          "ABSTAIN"
+        ],
+        "description": "One signal's contribution. `MUST_RUN` and `NEVER_RUN` are hard verdicts (a single one decides, with `MUST_RUN` winning a tie); `VOTE_RUN` and `VOTE_NO_RUN` are weighted votes. `INCOMPLETE` means the signal applies but lacks evidence — two of them fail the job safe to running. `ABSTAIN` means the signal does not apply at all and is excluded from the tally entirely, which is what makes it different from `INCOMPLETE`.",
+        "example": "VOTE_NO_RUN"
+      },
+      "SignalResult": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/SignalType"
+          },
+          "recommendation": {
+            "$ref": "#/components/schemas/SignalRecommendation"
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable evidence for this signal's contribution.",
+            "example": "Reliably green (98.0% pass rate over 240 runs)."
+          },
+          "ignored": {
+            "type": "boolean",
+            "description": "True when `ignoreSignals` excluded this signal from the tally. Its `recommendation` is what it would have contributed.",
+            "example": false
+          }
+        },
+        "required": ["type", "recommendation", "message", "ignored"]
+      },
+      "SignalType": {
+        "type": "string",
+        "enum": [
+          "estimated-cost",
+          "previous-result-on-pr",
+          "historical-pass-rate",
+          "diff-driven-volatility",
+          "force-override",
+          "merge-failure",
+          "mid-pr-stack",
+          "required-check",
+          "merge-queue-is-required",
+          "paths-filter",
+          "draft-pull-request",
+          "impact-reach"
+        ],
+        "description": "Which independent signal produced a contribution to a job's verdict. These identifiers are also what `ignoreSignals` accepts.",
+        "example": "historical-pass-rate"
+      },
+      "VariationVerdict": {
+        "type": "object",
+        "properties": {
+          "match": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "The variation's matrix values, each as typed JSON. Informational: a number may lose how it was written (`3.10` reads as `3.1`), so never build a matrix output from it; set `prune` instead.",
+            "example": {
+              "os": "macos-14",
+              "node": 20
+            }
+          },
+          "group": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "The values of `match` on the job's variation dimensions: the decision group whose verdict this variation took, and what to label this variation by. Empty when the variation sets none of them. Variations in one group can still differ in `run`, because a variation that cannot be pruned runs while its group skips, so combine variations into one line only when both `group` and `run` match.",
+            "example": {
+              "os": "macos-14"
+            }
+          },
+          "run": {
+            "type": "boolean",
+            "description": "Whether this variation's legs should run.",
+            "example": false
+          },
+          "summary": {
+            "type": "string",
+            "description": "One-line rationale for this variation's verdict, safe to show to a user.",
+            "example": "The job should skip because no changed file has ever broken it."
+          }
+        },
+        "required": ["match", "run", "summary"]
+      }
+    }
+  }
+}
