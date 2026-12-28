@@ -1,7 +1,9 @@
 description: >
   Add to a job's `pre-steps`. Reads the workflow's plan from the workspace and
   halts the job before checkout when the plan says skip; otherwise the job runs.
-  The job must `requires` the plan job, or the job that runs the `plan` command.
+  The job must `requires` the plan job with the status `terminal`, or the job that
+  runs the `plan` command. A halted job reports success but saves no output, so
+  leave this off build, deploy and publish jobs.
   Needs only sh and awk, and makes no network call.
 
 steps:

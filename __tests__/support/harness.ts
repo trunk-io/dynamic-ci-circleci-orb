@@ -44,7 +44,7 @@ const check =
 export const assertPlanRequest = check("CircleciPlanRequest");
 export const assertPlanResponse = check("CircleciPlan");
 
-const which = (tool: string): string | undefined => {
+export const which = (tool: string): string | undefined => {
   try {
     return execFileSync("sh", ["-c", `command -v ${tool}`], {
       encoding: "utf8",
@@ -55,7 +55,13 @@ const which = (tool: string): string | undefined => {
 };
 
 export const HAS_BUSYBOX = which("busybox") !== undefined;
-export const HAS_WGET = HAS_BUSYBOX || which("wget") !== undefined;
+export const HAS_GNU_WGET = (() => {
+  try {
+    return execFileSync("wget", ["--version"], { encoding: "utf8" }).startsWith("GNU Wget");
+  } catch {
+    return false;
+  }
+})();
 
 export const SHELLS: Record<string, string[]> = {
   sh: ["sh"],
@@ -73,6 +79,7 @@ const BASE_TOOLS = [
   "wget",
   "awk",
   "cut",
+  "date",
   "head",
   "tr",
   "mkdir",
@@ -232,6 +239,39 @@ export const repoWithChanges = (
   git("checkout", "--quiet", "feature");
   git("branch", "--quiet", "-D", "main");
   return { dir, mergeBase, head };
+};
+
+/** `feature` moves a submodule that `.gitmodules` tells git to ignore. */
+export const repoWithIgnoredSubmodule = (): { dir: string; head: string } => {
+  const { dir } = repoWithChanges();
+  const git = gitIn(dir);
+  const gitlink = (sha: string) =>
+    git("update-index", "--add", "--cacheinfo", `160000,${sha},dep`);
+  writeFileSync(
+    join(dir, ".gitmodules"),
+    '[submodule "dep"]\n\tpath = dep\n\turl = ../dep\n\tignore = all\n',
+  );
+  git("add", ".gitmodules");
+  gitlink("1".repeat(40));
+  git("commit", "--quiet", "-m", "add dep");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  gitlink("2".repeat(40));
+  git("commit", "--quiet", "-m", "move dep");
+  return { dir, head: git("rev-parse", "HEAD") };
+};
+
+/** A blobless clone whose remote accepts a connection and never answers. */
+export const bloblessCloneWithStalledRemote = (): { dir: string; head: string } => {
+  const { dir: origin, head } = repoWithChanges();
+  gitIn(origin)("config", "uploadpack.allowFilter", "true");
+  gitIn(origin)("branch", "main", "refs/remotes/origin/main");
+  const parent = mkdtempSync(join(tmpdir(), "dci-clone-"));
+  gitIn(parent)("clone", "--quiet", "--no-checkout", "--filter=blob:none", `file://${origin}`, "c");
+  const dir = join(parent, "c");
+  const stalled = join(parent, "stalled");
+  writeFileSync(stalled, `#!/bin/sh\nexec "${which("sleep")}" 20\n`, { mode: 0o755 });
+  gitIn(dir)("config", "remote.origin.uploadpack", stalled);
+  return { dir, head };
 };
 
 export const repoWithLongPath = (): { dir: string; head: string } => {

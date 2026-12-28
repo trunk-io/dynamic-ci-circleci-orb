@@ -220,6 +220,27 @@ workflows:
           ran: unplanned
           requires: [unplanned]
 
+  # `requires: failed` on a job that passes leaves plan-not-run in the not_run state, with no red status.
+  integration-plan-not-run:
+    jobs:
+      - probe:
+          name: passes
+          expect: run
+      - dynamic-ci/plan:
+          name: plan-not-run
+          workflow: integration-plan-not-run
+          requires:
+            - passes: failed
+      - probe:
+          name: unblocked
+          expect: run
+          requires:
+            - plan-not-run: terminal
+          pre-steps: [dynamic-ci/decide]
+      - verify:
+          ran: unblocked
+          requires: [unblocked]
+
   integration-no-workspace:
     jobs:
       - probe:

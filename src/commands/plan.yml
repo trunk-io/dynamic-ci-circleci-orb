@@ -2,7 +2,7 @@ description: >
   Diff the checkout against `base-revision`, ask Trunk for this workflow's plan
   once, and persist it to the workspace for each job's `decide` step. Always
   succeeds: on any error it persists an empty plan, so every job runs. Needs
-  git, jq, and curl, or wget and timeout, after `checkout`.
+  git, jq, and curl, or GNU wget and timeout, after `checkout`. Use it once per workflow.
 
 parameters:
   workflow:
