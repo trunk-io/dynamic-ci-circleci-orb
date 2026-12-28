@@ -9,20 +9,23 @@ if [ ! -r "${plan_file}" ]; then
     exit 0
 fi
 
+# The "" makes awk compare text: it reads the job names 3.1 and 3.10 as equal numbers.
 verdict=$(TRUNK_DCI_JOB="${job}" awk -F '\t' '
     NR == 1 { if ($0 != "trunk-dynamic-ci-plan\t1") { out = "unreadable"; exit } next }
     $1 == "workflow-id" { planned = $2; next }
-    $1 == "job" && $3 == ENVIRON["TRUNK_DCI_JOB"] && found == "" { found = $2; reason = $4 }
+    $1 == "job" && ($3 "") == (ENVIRON["TRUNK_DCI_JOB"] "") && found == "" { found = $2; reason = $4 }
     END {
         if (out != "") { print out }
-        else if (planned != ENVIRON["CIRCLE_WORKFLOW_ID"]) { print "other\t" planned }
+        else if ((planned "") != (ENVIRON["CIRCLE_WORKFLOW_ID"] "")) { print "other\t" planned }
         else if (found == "") { print "absent" }
         else { print found "\t" reason }
     }
 ' "${plan_file}" 2>/dev/null) || verdict=unreadable
 
-decision=$(printf '%s' "${verdict}" | cut -f 1)
-detail=$(printf '%s' "${verdict}" | cut -s -f 2-)
+tab=$(printf '\t')
+decision=${verdict%%"${tab}"*}
+detail=${verdict#"${decision}"}
+detail=${detail#"${tab}"}
 
 case ${decision} in
 skip)

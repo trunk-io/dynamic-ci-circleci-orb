@@ -8,8 +8,8 @@ Trunk plans for GitHub repositories only. Don't add the orb to a GitLab, Bitbuck
 
 ## Setup
 
-1. In CircleCI's organization settings, add `https://raw.githubusercontent.com/trunk-io/dynamic-ci-circleci-orb/` to the URL orb allow-list. A URL orb that is not on the list fails the whole pipeline, so do this before you change the config.
-2. Create a context holding `TRUNK_API_TOKEN`, a Trunk API key with the **Generate Dynamic CI plans** permission. Restrict the context: a project that passes secrets to forked pull requests exposes it to fork code.
+1. In CircleCI's organization settings, add the exact orb URL you use, such as `https://raw.githubusercontent.com/trunk-io/dynamic-ci-circleci-orb/v0.1.0/orb.yml`, to the URL orb allow-list, and change it when you upgrade. Don't allow the whole repository path: GitHub also serves commits from anyone's fork under it. A URL orb that is not on the list fails the whole pipeline, so do this before you change the config.
+2. Create a context holding `TRUNK_API_TOKEN`, a Trunk API key with the **Generate Dynamic CI plans** permission. Restrict the context. A user without access to it gets no plan, and every job runs. A project that passes secrets to forked pull requests exposes it to fork code.
 3. Add the orb, one plan job per workflow, and the `decide` pre-step on each job Dynamic CI may skip:
 
 ```yaml
@@ -26,26 +26,38 @@ workflows:
           trigger-type: << pipeline.trigger.type >>
           context: trunk
       - test:
-          requires: [dynamic-ci/plan]
+          requires:
+            - dynamic-ci/plan: terminal
           pre-steps: [dynamic-ci/decide]
       - lint # no decide: always runs
 ```
 
 - `workflow` must be the workflow's name, as `workflows:` declares it. No environment variable carries it.
-- Each job with `decide` must `requires` the plan job, so the plan is in the workspace when it starts.
+- Each job with `decide` must `requires` the plan job, so the plan is in the workspace when it starts. `terminal` lets the job run when the plan job fails or its context is refused. With a plain `requires: [dynamic-ci/plan]`, either one stops the workflow.
+- Use one plan per workflow. Two jobs that save a plan make every `decide` fail to attach the workspace.
+- `workflow` can't be checked. A wrong name judges your jobs on another workflow's history.
 - A job without `decide` is never skipped.
 - In Learning mode you only need the plan job.
 - With setup workflows (dynamic config), put the plan job in the continued workflow. A continued workflow can't read the setup workflow's workspace.
 - The repository comes from `CIRCLE_REPOSITORY_URL`, else the checkout's `origin` remote, else `CIRCLE_PROJECT_USERNAME`/`CIRCLE_PROJECT_REPONAME` on github.com. Trunk supports GitHub only, so a GitLab, Bitbucket Cloud or Bitbucket Data Center project gets no plan and every job runs.
+- On GitHub App projects, check that the plan job has `CIRCLE_PULL_REQUEST`. Without it, the plan has no pull request and skips less.
 - Windows executors and images without `/bin/sh` are not supported.
+
+### Jobs to leave `decide` off
+
+A halted job reports success but saves no workspace, cache or artifacts, and jobs that require it still start.
+
+- Leave it off jobs whose output a later job needs, such as a build before a deploy.
+- Leave it off deploy, publish and release jobs.
+- Tag and scheduled pipelines run every job. Pushes to your main branch and API-triggered pipelines are planned like any other, so leave it off jobs that must run there.
 
 ## Commands and jobs
 
 ### `plan` (job and command)
 
-The job checks out the repository on `cimg/base` and runs the command. To fold the plan into an early job of your own, run the `plan` command after `checkout`. It needs `git`, `jq`, and `curl`, or `wget` and `timeout`. Without them, it writes an empty plan and every job runs.
+The job checks out the repository on `cimg/base` and runs the command. To fold the plan into an early job of your own, run the `plan` command after `checkout`. Then use a plain `requires` on that job if later jobs need it to pass. The command needs `git`, `jq`, and `curl`, or GNU `wget` and `timeout`. Without them, it writes an empty plan and every job runs. busybox `wget` is refused because some builds don't check TLS certificates, so on `alpine` install `curl`.
 
-The command diffs `CIRCLE_SHA1` against its merge base with `origin/<base-revision>`. It fetches the base branch if needed and sends at most 200 changed files. On the base branch itself, or when there is no merge base, it sends no diff. It then asks Trunk once, with a 30 s limit, and saves the plan to the workspace. It always exits 0.
+The command diffs `CIRCLE_SHA1` against its merge base with `origin/<base-revision>`. It fetches the base branch if needed and sends at most 200 changed files. On the base branch itself, or when there is no merge base, it sends no diff. The diff has a 90 s limit, and without `timeout` git may not use the network. It then asks Trunk once, with a 30 s limit, and saves the plan to the workspace. It always exits 0.
 
 | Parameter        | Default                | Description                                                                               |
 | ---------------- | ---------------------- | ----------------------------------------------------------------------------------------- |
@@ -61,7 +73,7 @@ The command diffs `CIRCLE_SHA1` against its merge base with `origin/<base-revisi
 
 ### `decide` (command)
 
-Add it to a job's `pre-steps`. It reads the plan from the workspace and looks up `CIRCLE_JOB`. It halts the job with `circleci-agent step halt` only when the plan was made for this workflow and says skip. Otherwise the job runs. It makes no network call and needs only `sh` and `awk`, so it works on `alpine`.
+Add it to a job's `pre-steps`. It reads the plan from the workspace and looks up `CIRCLE_JOB`. It halts the job with `circleci-agent step halt` only when the plan was made for this workflow and says skip. Otherwise the job runs. It attaches the whole workspace, so large files saved by earlier jobs are downloaded even for a job that halts. It makes no other network call and needs only `sh` and `awk`, so it works on `alpine`.
 
 It has no parameters. Don't rename its step, `Trunk Dynamic CI`: Trunk reads that name to tell a skip from a pass.
 
@@ -74,6 +86,7 @@ A rerun is a new workflow. Its jobs find the original workflow's plan and run. A
 - CircleCI runs `.circleci/config.yml`, a setup config. It runs shellcheck and the unit tests, packs `src/`, then continues with `.circleci/integration.yml`, using the packed orb inline against the stub server. The integration workflows check that:
   - a skipped job halts, on docker, `alpine` and two parallel nodes;
   - a job the plan runs, or doesn't list, runs;
+  - a job runs when its plan job never ran, with `terminal`;
   - a server error, a plan made for another workflow, an unreachable API, and a workflow with no plan job (so no workspace) all run every job.
 
 ### Releasing

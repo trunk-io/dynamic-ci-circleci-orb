@@ -5,6 +5,7 @@ ORB_VERSION=0.1.0
 PLAN_PATH=/v2/dynamic-ci/generate-circleci-plan
 DEFAULT_API_URL=https://api.trunk.io
 TIMEOUT_SECONDS=30
+DIFF_SECONDS=90
 MAX_CHANGED_FILES=200
 MAX_PATH_BYTES=4096
 HEADER="trunk-dynamic-ci-plan	1"
@@ -71,34 +72,47 @@ pr_number() {
     esac
 }
 
-bounded() {
-    if command -v timeout >/dev/null 2>&1; then
-        timeout "$@"
-    else
-        shift
-        "$@"
+now() { date +%s 2>/dev/null || echo 0; }
+
+# The whole diff shares one deadline: a blobless clone downloads file contents during `git diff`.
+start_diff_clock() {
+    diff_deadline=$(($(now) + DIFF_SECONDS))
+    GIT_TERMINAL_PROMPT=0
+    export GIT_TERMINAL_PROMPT
+    if ! command -v timeout >/dev/null 2>&1; then
+        # Nothing can stop a stalled transfer, so git may not use the network.
+        GIT_ALLOW_PROTOCOL=none
+        export GIT_ALLOW_PROTOCOL
     fi
+}
+
+bounded() {
+    if ! command -v timeout >/dev/null 2>&1; then
+        "$@"
+        return
+    fi
+    left=$((diff_deadline - $(now)))
+    [ "${left}" -gt 0 ] || return 1
+    timeout "${left}" "$@"
 }
 
 merge_base_of() {
     rev=$1
-    if ! git rev-parse -q --verify "refs/remotes/origin/${rev}^{commit}" >/dev/null 2>&1; then
-        GIT_TERMINAL_PROMPT=0
-        export GIT_TERMINAL_PROMPT
-        bounded 60 git fetch -q origin "+refs/heads/${rev}:refs/remotes/origin/${rev}" >/dev/null 2>&1 || true
+    if ! bounded git rev-parse -q --verify "refs/remotes/origin/${rev}^{commit}" >/dev/null 2>&1; then
+        bounded git fetch -q origin "+refs/heads/${rev}:refs/remotes/origin/${rev}" >/dev/null 2>&1 || true
     fi
-    git merge-base "refs/remotes/origin/${rev}" "${CIRCLE_SHA1}" 2>/dev/null ||
-        git merge-base "${rev}" "${CIRCLE_SHA1}" 2>/dev/null
+    bounded git merge-base "refs/remotes/origin/${rev}" "${CIRCLE_SHA1}" 2>/dev/null ||
+        bounded git merge-base "${rev}" "${CIRCLE_SHA1}" 2>/dev/null
 }
 
 # Fails rather than writing a short or empty list, which would read as "these files are all that changed".
 changed_files() {
     base=$1
     out=$2
-    git diff -z -M --no-ext-diff --no-textconv --name-status "${base}" "${CIRCLE_SHA1}" >"${work}/status" 2>/dev/null || return 1
-    git diff -z -M --no-ext-diff --no-textconv --numstat "${base}" "${CIRCLE_SHA1}" >"${work}/numstat" 2>/dev/null || return 1
+    bounded git diff -z -M --ignore-submodules=none --no-ext-diff --no-textconv --name-status "${base}" "${CIRCLE_SHA1}" >"${work}/status" 2>/dev/null || return 1
+    bounded git diff -z -M --ignore-submodules=none --no-ext-diff --no-textconv --numstat "${base}" "${CIRCLE_SHA1}" >"${work}/numstat" 2>/dev/null || return 1
     # shellcheck disable=SC2016
-    jq -n \
+    bounded jq -n \
         --rawfile status "${work}/status" \
         --rawfile numstat "${work}/numstat" \
         --arg base "${base}" \
@@ -200,10 +214,16 @@ post() {
     url=$1
     token=$2
     agent="trunk-dynamic-ci-circleci-orb/${ORB_VERSION}"
+    case ${token} in
+    *[\"\\[:cntrl:]]*)
+        log "the Trunk API key holds a character no key has"
+        return 1
+        ;;
+    esac
+    # The key goes through stdin or a private file: `ps` shows arguments.
     if command -v curl >/dev/null 2>&1; then
-        status=$(curl -sS -o "${work}/response.json" -w '%{http_code}' \
+        status=$(printf 'header = "Authorization: Bearer %s"\n' "${token}" | curl -K - -sS -o "${work}/response.json" -w '%{http_code}' \
             --max-time "${TIMEOUT_SECONDS}" -X POST "${url}" -A "${agent}" \
-            -H "Authorization: Bearer ${token}" \
             -H "Content-Type: application/json" \
             --data-binary "@${work}/body.json") || {
             log "the plan request could not be made"
@@ -223,16 +243,18 @@ post() {
             log "wget needs timeout to bound the plan request, and timeout is not installed"
             return 1
         fi
-        body=$(cat "${work}/body.json")
-        if [ "${#body}" -le 32000 ]; then
-            set -- --post-data "${body}"
-        else
-            set -- --post-file "${work}/body.json"
-        fi
-        timeout "${TIMEOUT_SECONDS}" wget -q -O "${work}/response.json" -U "${agent}" \
-            --header "Authorization: Bearer ${token}" \
+        # busybox wget can skip the TLS certificate check.
+        case $(wget --version 2>/dev/null) in
+        "GNU Wget"*) ;;
+        *)
+            log "this wget is not GNU wget, so it may not check TLS certificates: install curl"
+            return 1
+            ;;
+        esac
+        (umask 077 && printf 'header = Authorization: Bearer %s\n' "${token}" >"${work}/wgetrc") || return 1
+        timeout "${TIMEOUT_SECONDS}" wget --config="${work}/wgetrc" -q -O "${work}/response.json" -U "${agent}" \
             --header "Content-Type: application/json" \
-            "$@" "${url}" || {
+            --post-file "${work}/body.json" "${url}" || {
             log "the plan request failed"
             return 1
         }
@@ -266,6 +288,11 @@ plan() {
         trigger_type=""
     fi
 
+    if [ -n "${CIRCLE_TAG:-}" ] || [ "${trigger_type}" = schedule ]; then
+        log "tag and scheduled pipelines run every job"
+        return 1
+    fi
+
     impacts=${PARAM_IMPACTS:-}
     if [ -n "${impacts}" ] && ! printf '%s' "${impacts}" | jq -e 'type == "array"' >/dev/null 2>&1; then
         log "impacts is not a JSON array; sending none"
@@ -273,6 +300,7 @@ plan() {
     fi
 
     base_sha=""
+    start_diff_clock
     : >"${work}/changed-files.json"
     if base_sha=$(merge_base_of "${PARAM_BASE_REVISION:-main}") && [ -n "${base_sha}" ]; then
         if [ "${base_sha}" = "${CIRCLE_SHA1}" ]; then

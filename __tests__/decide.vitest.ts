@@ -63,8 +63,8 @@ const decide = async ({
     shell,
     workspace,
     path: toolsDir({
-      without: ["git", "jq", "curl", "wget"],
-      busybox: busyboxAwk ? ["awk", "cut"] : [],
+      without: ["git", "jq", "curl", "wget", "cut"],
+      busybox: busyboxAwk ? ["awk"] : [],
       extra: { "circleci-agent": fake.script },
     }),
     env: { CIRCLE_WORKFLOW_ID: WORKFLOW_ID, CIRCLE_JOB: job },
@@ -117,6 +117,15 @@ describe.each(variants)("decide.sh under $name", ({ shell, busyboxAwk }) => {
     const plan = planFor(WORKFLOW_ID, "job\tskip\ttest (a.b)*\tSkipping.");
     expect((await decide({ shell, busyboxAwk, plan, job: "test (a.b)*" })).calls).toEqual(["step halt"]);
     expect((await decide({ shell, busyboxAwk, plan, job: "test (aXb)" })).calls).toEqual([]);
+  });
+
+  it.each([
+    ["3.1", "3.10"],
+    ["1000", "1e3"],
+  ])("does not read job %s as the skipped job %s", async (job, skipped) => {
+    const plan = planFor(WORKFLOW_ID, `job\tskip\t${skipped}\tSkipping.`, `job\trun\t${job}\tRunning.`);
+    expect((await decide({ shell, busyboxAwk, plan, job })).calls).toEqual([]);
+    expect((await decide({ shell, busyboxAwk, plan, job: skipped })).calls).toEqual(["step halt"]);
   });
 
   it("exits 0 and runs the job when the halt fails", async () => {
