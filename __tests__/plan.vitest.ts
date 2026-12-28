@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -282,6 +282,36 @@ describe("plan.sh request body", () => {
     expect(server.requests[0]?.body.baseSha).toBeNull();
     expect(server.requests[0]?.body).not.toHaveProperty("changedFiles");
   }, 30_000);
+
+  it("gives every git call what is left of one 90 s limit", async () => {
+    const server = await stub();
+    const { dir, head } = repoWithChanges();
+    const log = join(mkdtempSync(join(tmpdir(), "dci-limits-")), "limits");
+    const slow = `#!/bin/sh\ncase "$2" in git) echo "$1" >>"${log}"; "${which("sleep")}" 1 ;; esac\nexec "${which("timeout")}" "$@"\n`;
+    await plan(`${server.url}/plan`, {
+      cwd: dir,
+      env: { CIRCLE_SHA1: head },
+      path: toolsDir({ without: ["timeout"], extra: { timeout: slow } }),
+    });
+    const limits = readFileSync(log, "utf8").trim().split("\n").map(Number);
+    expect(limits).toHaveLength(4);
+    expect(limits[0]).toBeLessThanOrEqual(90);
+    expect(limits[3]).toBeLessThanOrEqual(87);
+    expect(limits[3]).toBeGreaterThan(60);
+    expect(server.requests[0]?.body.changedFiles.totalFiles).toBe(5);
+  }, 20_000);
+
+  it.skipIf(!HAS_GNU_WGET)("keeps the user's wgetrc", async () => {
+    const server = await stub();
+    const rc = join(mkdtempSync(join(tmpdir(), "dci-wgetrc-")), "wgetrc");
+    writeFileSync(rc, "use_proxy = on\nhttp_proxy = http://127.0.0.1:9/");
+    const result = await plan(`${server.url}/plan`, {
+      env: { WGETRC: rc },
+      path: toolsDir({ without: ["curl"] }),
+    });
+    expect(server.requests).toHaveLength(0);
+    expect(result.plan).toBe(emptyPlan);
+  }, 40_000);
 
   it("passes job-keys, ignore-signals and impacts through", async () => {
     const server = await stub();

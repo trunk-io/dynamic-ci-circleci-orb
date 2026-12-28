@@ -223,9 +223,9 @@ workflows:
   # `requires: failed` on a job that passes leaves plan-not-run in the not_run state, with no red status.
   integration-plan-not-run:
     jobs:
-      - verify:
+      - probe:
           name: passes
-          ran: ""
+          expect: run
       - dynamic-ci/plan:
           name: plan-not-run
           workflow: integration-plan-not-run

@@ -8,7 +8,7 @@ Trunk plans for GitHub repositories only. Don't add the orb to a GitLab, Bitbuck
 
 ## Setup
 
-1. In CircleCI's organization settings, add the exact orb URL you use, such as `https://raw.githubusercontent.com/trunk-io/dynamic-ci-circleci-orb/v0.1.0/orb.yml`, to the URL orb allow-list, and change it when you upgrade. Don't allow the whole repository path: GitHub also serves commits from anyone's fork under it. A URL orb that is not on the list fails the whole pipeline, so do this before you change the config.
+1. In CircleCI's organization settings, add the prefix of the version you use, `https://raw.githubusercontent.com/trunk-io/dynamic-ci-circleci-orb/v0.1.0/`, to the URL orb allow-list. The prefix must end in `/`. When you upgrade, add the new version's prefix first. Don't allow the whole repository path: GitHub also serves commits from anyone's fork under it. A URL orb that is not on the list fails the whole pipeline, so do this before you change the config.
 2. Create a context holding `TRUNK_API_TOKEN`, a Trunk API key with the **Generate Dynamic CI plans** permission. Restrict the context. A user without access to it gets no plan, and every job runs. A project that passes secrets to forked pull requests exposes it to fork code.
 3. Add the orb, one plan job per workflow, and the `decide` pre-step on each job Dynamic CI may skip:
 
@@ -49,7 +49,7 @@ A halted job reports success but saves no workspace, cache or artifacts, and job
 
 - Leave it off jobs whose output a later job needs, such as a build before a deploy.
 - Leave it off deploy, publish and release jobs.
-- Tag and scheduled pipelines run every job. Pushes to your main branch and API-triggered pipelines are planned like any other, so leave it off jobs that must run there.
+- Tag pipelines run every job, and so do scheduled pipelines when `trigger-type` is set. Pushes to your main branch and API-triggered pipelines are planned like any other, so leave it off jobs that must run there.
 
 ## Commands and jobs
 
@@ -62,7 +62,7 @@ The command diffs `CIRCLE_SHA1` against its merge base with `origin/<base-revisi
 | Parameter        | Default                | Description                                                                               |
 | ---------------- | ---------------------- | ----------------------------------------------------------------------------------------- |
 | `workflow`       | required               | This workflow's name.                                                                     |
-| `trigger-type`   | `""`                   | Set to `<< pipeline.trigger.type >>`. Orb parameter defaults can't read pipeline values.   |
+| `trigger-type`   | `""`                   | Set to `<< pipeline.trigger.type >>`. Without it, scheduled pipelines are planned like a push. Orb parameter defaults can't read pipeline values.   |
 | `base-revision`  | `main`                 | The branch to diff against.                                                               |
 | `job-keys`       | `""`                   | Comma-separated job names to decide. Empty decides every job of the workflow.            |
 | `ignore-signals` | `""`                   | Comma-separated signals to leave out, such as `estimated-cost`.                          |

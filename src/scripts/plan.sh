@@ -251,8 +251,13 @@ post() {
             return 1
             ;;
         esac
-        (umask 077 && printf 'header = Authorization: Bearer %s\n' "${token}" >"${work}/wgetrc") || return 1
-        timeout "${TIMEOUT_SECONDS}" wget --config="${work}/wgetrc" -q -O "${work}/response.json" -U "${agent}" \
+        # WGETRC replaces the user's own file, which may set a proxy, so copy that in first.
+        (
+            umask 077
+            cat "${WGETRC:-${HOME:-}/.wgetrc}" >"${work}/wgetrc" 2>/dev/null
+            printf '\nheader = Authorization: Bearer %s\n' "${token}" >>"${work}/wgetrc"
+        ) || return 1
+        WGETRC="${work}/wgetrc" timeout "${TIMEOUT_SECONDS}" wget -q -O "${work}/response.json" -U "${agent}" \
             --header "Content-Type: application/json" \
             --post-file "${work}/body.json" "${url}" || {
             log "the plan request failed"
@@ -312,7 +317,7 @@ plan() {
             base_sha=""
         fi
     else
-        log "no merge base with ${PARAM_BASE_REVISION:-main}; sending no diff"
+        log "no merge base with ${PARAM_BASE_REVISION:-main} was found in time; sending no diff"
         base_sha=""
     fi
 
